@@ -1,0 +1,14 @@
+.venv
+.git
+.pytest_cache
+__pycache__
+*.pyc
+*.egg-info
+tests
+demo.mp4
+cover.png
+DryRun_MCP_Presentation.pdf
+*.db
+*.db-wal
+*.db-shm
+receipt.key

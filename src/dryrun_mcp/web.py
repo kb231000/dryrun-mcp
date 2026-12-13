@@ -16,7 +16,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -237,7 +239,13 @@ async def events(request: Request) -> StreamingResponse:
         last, last_hash = await asyncio.to_thread(store.audit_head)
         yield "retry: 2000\n\n"
         idle = 0
+        # On serverless platforms (e.g. Vercel), end the stream gracefully before
+        # function timeout; EventSource reconnects automatically via retry: 2000.
+        max_secs = 20.0 if os.environ.get("VERCEL") else 0.0
+        started = time.monotonic()
         while not await request.is_disconnected():
+            if max_secs and (time.monotonic() - started) >= max_secs:
+                break
             head_seq, head_hash = await asyncio.to_thread(store.audit_head)
             if head_seq < last or (head_seq == last and head_hash != last_hash):  # store was reset
                 last, last_hash = 0, GENESIS_HASH
