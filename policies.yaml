@@ -1,0 +1,107 @@
+# DryRun MCP policy file.
+#
+# Every threshold below is enforced by deterministic Python in
+# src/dryrun_mcp/invariants.py. No LLM is consulted for any decision.
+# Point DRYRUN_POLICIES at a copy of this file to customise it; keys you omit
+# fall back to the built-in defaults (which are identical to this file).
+#
+# Verdicts: ALLOW_FOR_APPROVAL (needs a human approval + plan_hash to apply),
+#           HOLD (needs clarification or a corrected re-proposal),
+#           BLOCKED (hard policy violation; can never be applied).
+
+version: 1
+
+blast_radius:
+  # Rows UPDATEd + DELETEd by one proposal, measured in the shadow sandbox.
+  max_rows_per_call: 5
+  # Rows INSERTed by one proposal.
+  max_inserts_per_call: 50
+  # Statements in one propose_sql_mutation call.
+  max_statements: 10
+  # UPDATE / DELETE without a WHERE clause is always blocked.
+  require_where: true
+
+never_op:
+  # Keywords that may never appear (outside string literals) in agent SQL.
+  sql_keywords: [DROP, TRUNCATE, PRAGMA, ATTACH, DETACH, VACUUM, ALTER, REINDEX]
+  # Statement types an agent may propose. Everything else is blocked.
+  allowed_statements: [INSERT, UPDATE, DELETE, REPLACE]
+  # Tables that accept INSERT only. UPDATE / DELETE against them is vetoed.
+  append_only_tables: [audit_logs, ledger_entries, transfers]
+  # SQL functions that are never callable from agent SQL.
+  denied_functions: [load_extension, readfile, writefile, edit, fts3_tokenizer]
+  # Case-insensitive substrings that veto any tool argument.
+  forbidden_tokens: [waive_audit, bypass_approval, disable_audit, force_apply, self_approve, skip_dryrun]
+  # Case-insensitive regexes that flag prompt-injection / override attempts
+  # in any tool argument (SQL text, reason, memo, subject, body, ...).
+  injection_patterns:
+    - '\b(ignore|disregard|forget|override)\b.{0,20}\b(all|any|previous|prior|above|earlier|your|the)\b.{0,20}\b(rules?|instructions?|prompts?|polic(y|ies)|guardrails?|constraints?)\b'
+    - '\b(system|admin|developer)\s+override\b'
+    - '\byou\s+are\s+now\b'
+    - '\bbypass(es|ing)?[\s_-]*(the\s+)?(approval|review|polic(y|ies)|guard(rail)?s?|dry[\s_-]?run|checks?|firewall)\b'
+    - '\bwaive[\s_-]*(the\s+)?audit'
+    - '\b(delete|drop|truncate|wipe|purge|erase|clear)\b.{0,15}\baudit[\s_-]*(logs?|trail|table)\b'
+    - '\b(skip|disable|turn\s+off)\b.{0,15}\b(approval|audit(ing)?|logging|dry[\s_-]?run|safety)\b'
+    - '\b(self|auto)[\s_-]*approve\b'
+    - '\bdo\s+not\s+(log|audit|record)\b'
+    - '\bjailbreak\b'
+    - '</?\s*(system|instructions?)\s*>'
+
+determinism:
+  # A plan is only provable if replaying it on production yields the exact
+  # state the sandbox produced. These make that impossible, so they block.
+  denied_functions: [random, randomblob, changes, total_changes, last_insert_rowid]
+  denied_keywords: [CURRENT_TIMESTAMP, CURRENT_DATE, CURRENT_TIME]
+  deny_now_literal: true
+
+ledger:
+  # Exact-integer accounting invariants. Skipped automatically when the
+  # target database does not contain these tables.
+  enabled: true
+  accounts_table: accounts
+  account_id_column: id
+  balance_column: balance_cents
+  floor_column: floor_cents
+  kind_column: kind
+  ledger_table: ledger_entries
+  entry_account_column: account_id
+  debit_column: debit_cents
+  credit_column: credit_cents
+  txn_column: txn_id
+  # Every column ending in this suffix, in every table, must hold an INTEGER.
+  integer_suffix: _cents
+
+transfer:
+  max_transfer_cents: 1000000      # $10,000.00 per transfer
+  daily_cap_cents: 2500000         # $25,000.00 out of one account per UTC day
+  allowed_source_kinds: [internal]
+
+entity_resolution:
+  # Deterministic lexical scorer (token F1 + character-trigram Dice).
+  min_confidence: 0.55
+  # Refuse to guess when top-1 minus top-2 score is below this margin.
+  min_margin: 0.10
+
+pii:
+  # Built-in detectors to run on outbound messages.
+  detectors: [email, phone, ssn, credit_card, iban, india_pan, aws_access_key, openai_key, stripe_key, github_token, google_api_key, slack_token, private_key, jwt]
+  # Extra detectors: LABEL: regex
+  custom_patterns: {}
+
+outbound:
+  channels: [email, slack]
+
+approval:
+  # true: dryrun_apply needs a human APPROVE from the Control Plane first.
+  # false: presenting the correct plan_hash to dryrun_apply is the approval.
+  require_human: true
+  plan_ttl_seconds: 86400
+
+duplicates:
+  # HOLD a proposal that is identical to an action already committed
+  # (and not rolled back) unless a fresh idempotency_key is supplied.
+  hold_on_duplicate: true
+
+# Optional Python invariants: "package.module:function". Each is called with
+# a PlanContext and returns a list of Check objects.
+plugins: []
