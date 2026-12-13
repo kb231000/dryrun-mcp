@@ -7,3 +7,6 @@ __pycache__/
 *.db-shm
 receipt.key
 .vercel/
+
+.vercel
+.env*
