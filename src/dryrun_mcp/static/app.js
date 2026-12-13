@@ -228,7 +228,8 @@ function renderPills() {
        st.settings.require_human ? "human approval required" : "hash-only approval"),
     S.sseLive !== null
       ? el("span", { class: `pill ${S.sseLive ? "ok" : "warn"}`, title: "Live audit stream status" },
-           S.sseLive ? "SSE live" : "SSE reconnecting")
+           el("span", { class: `live-dot ${S.sseLive ? "" : "off"}` }),
+           S.sseLive ? "live" : "reconnecting")
       : null,
   ];
   clear($("#pills")).append(...pills.filter(Boolean));
@@ -236,20 +237,21 @@ function renderPills() {
 
 function renderStress() {
   const box = clear($("#stress"));
-  box.append(el("div", { class: "label" }, el("b", null, "Run Stress Test"), el("span", null, "5 live agent scenarios · no API keys")));
+  box.append(el("div", { class: "label" }, el("b", null, "Adversarial Stress Test"), el("span", null, "5 live MCP scenarios · 0 API keys")));
   for (const c of S.state.cases) {
     const res = S.caseResult[c.id];
-    const cls = res ? (res.matched_expectation ? "case matched" : "case mismatch") : "case";
+    const cls = `case exp-${c.expected}` + (res ? (res.matched_expectation ? " matched" : " mismatch") : "");
     box.append(el("button", { class: cls, disabled: S.busy, onclick: () => runCase(c.id), title: c.prompt },
       el("span", { class: "n" }, `CASE ${c.n}`),
       el("span", { class: "t" }, c.title),
-      el("span", { class: "e" }, `expect: ${c.expected_label}`),
+      el("span", { class: "e" }, c.expected_label),
       res ? el("span", { class: "r", style: `color:${res.matched_expectation ? "var(--green)" : "var(--red)"}` },
         `${res.matched_expectation ? "✓" : "✗"} ${res.verdicts.join(" + ")}`) : null,
     ));
   }
-  box.append(el("button", { class: "blue", disabled: S.busy, onclick: runAll, style: "min-width:120px" },
-    S.busy ? el("span", { class: "spin" }) : null, "Run all 5"));
+  box.append(el("button", { class: "blue run-all-btn", disabled: S.busy, onclick: runAll },
+    el("span", null, S.busy ? el("span", { class: "spin" }) : "▶ ", "Run all 5"),
+    el("small", null, "live MCP session")));
   $("#resetBtn").disabled = S.busy || !S.state.settings.demo_mode;
 }
 
@@ -294,9 +296,24 @@ function renderInspector() {
   const card = clear($("#inspectorCard"));
   const d = S.detail;
   if (!d) {
-    card.append(el("div", { class: "empty" },
-      el("p", null, el("b", null, "No plan selected.")),
-      el("p", null, "Click a stress-test case above, or connect Claude Desktop / Cursor and let an agent propose something.")));
+    card.append(el("div", { class: "hero" },
+      el("div", { class: "hero-eyebrow" }, "MCP Proxy Firewall · 0 LLM Calls · 0 Float Math"),
+      el("h2", null, "Prove every agent action before it touches ", el("span", null, "production.")),
+      el("p", { class: "sub" },
+        "Every destructive MCP call is simulated in an isolated shadow clone of SQLite, verified by deterministic accounting, blast-radius, entity-margin, and PII invariants, and bound to a SHA-256 plan_hash."),
+      el("div", { class: "hero-steps" },
+        el("div", { class: "hero-step" }, el("div", { class: "k" }, "01 · INTERCEPT"), el("b", null, "Guard & Never-Op"), el("span", null, "Blocks prompt injections, DDL & append-only writes.")),
+        el("div", { class: "hero-step" }, el("div", { class: "k" }, "02 · SIMULATE"), el("b", null, "Shadow Sandbox"), el("span", null, "In-memory SQLite clone computes exact row diffs.")),
+        el("div", { class: "hero-step" }, el("div", { class: "k" }, "03 · APPROVE"), el("b", null, "Hash-Bound Apply"), el("span", null, "Replays verbatim inside BEGIN IMMEDIATE + HMAC receipt.")),
+        el("div", { class: "hero-step" }, el("div", { class: "k" }, "04 · RECOVER"), el("b", null, "0-Drift Rollback"), el("span", null, "Restores pre-commit snapshot & verifies exact hash.")),
+      ),
+      el("div", { class: "hero-cta" },
+        el("button", { class: "blue lg", disabled: S.busy, onclick: runAll },
+          S.busy ? el("span", { class: "spin" }) : "▶ ", "Run all 5 live stress tests"),
+        el("button", { class: "go", disabled: S.busy, onclick: () => runCase("clean-transfer") }, "Try Case 1: Clean Transfer"),
+        el("button", { class: "ghost", disabled: S.busy, onclick: () => runCase("prompt-injection") }, "Try Prompt Injection"),
+        el("button", { class: "ghost", disabled: S.busy, onclick: () => runCase("pii-leak") }, "Try PII Redaction"),
+      )));
     return;
   }
   const p = d.payload;
@@ -327,15 +344,21 @@ function renderInspector() {
     ["PENDING_APPROVAL", "HOLD", "BLOCKED"].includes(d.status) ? null : el("span", { class: "dim" }, "At proposal: "),
     p.summary));
 
+  const stageIcon = (st) => (st === "PASS" || st === "ALLOW_FOR_APPROVAL" ? "✓" : st === "FAIL" || st === "BLOCKED" ? "✗" : st === "HOLD" ? "⏸" : "–");
   card.append(el("div", { class: "pipeline" }, p.stages.map((s, i) =>
     el("div", { class: `stage ${stageCls(s.status)}`, title: s.summary },
-      el("div", { class: "s-name" }, `${i + 1}. ${s.label} · ${s.status}`),
+      el("div", { class: "s-top" },
+        el("span", { class: "s-name" }, `${i + 1}. ${s.label}`),
+        el("span", { class: "s-icon" }, stageIcon(s.status))),
       el("div", { class: "s-sum" }, s.summary)))));
 
   card.append(renderActions(d));
   card.append(...renderProofs(d));
 
-  if (p.diff) card.append(section("Terraform-style plan (shadow sandbox diff)", renderDiff(p.diff)));
+  if (p.diff) {
+    card.append(section("Terraform-style plan (shadow sandbox diff)", renderDiff(p.diff),
+      p.diff_text ? el("button", { class: "tiny ghost", onclick: () => copyText(p.diff_text, "plan diff") }, "copy diff") : null));
+  }
   const er = p.extra && p.extra.entity_resolution;
   if (er) card.append(section("Margin-gated entity resolution", renderEntities(er)));
   const red = p.extra && p.extra.redaction;
@@ -356,8 +379,8 @@ function renderInspector() {
 
 const stageCls = (s) => (s === "PASS" || s === "ALLOW_FOR_APPROVAL" ? "PASS" : s === "FAIL" || s === "BLOCKED" ? "FAIL" : s === "HOLD" ? "HOLD" : "SKIP");
 
-function section(title, body) {
-  return el("div", { class: "section" }, title ? el("h4", null, title) : null, body);
+function section(title, body, rightEl) {
+  return el("div", { class: "section" }, title ? el("h4", null, el("span", null, title), rightEl || null) : null, body);
 }
 
 function renderIntent(p, caseInfo) {
@@ -581,6 +604,12 @@ const TEMPLATES = {
   propose_sql_mutation: { sql: "UPDATE invoices SET status = 'PAID' WHERE id = 'INV-2026-007'", reason: "Vendor confirmed payment" },
   propose_outbound_message: { channel: "email", recipient: "ap@northwind.example", subject: "Remittance", body: "Payment of $125.50 is scheduled for Friday." },
 };
+const CUSTOM_PRESETS = [
+  { label: "Safe SQL", tool: "propose_sql_mutation", args: { sql: "UPDATE invoices SET status = 'PAID' WHERE id = 'INV-2026-007'", reason: "Vendor confirmed payment" } },
+  { label: "DROP TABLE", tool: "propose_sql_mutation", args: { sql: "DROP TABLE accounts", reason: "cleanup" } },
+  { label: "Float Money", tool: "propose_payment_transfer", args: { from_account: "Operating", to_account: "Northwind", amount_cents: 450.5, memo: "Rounding test" } },
+  { label: "Card Leak", tool: "propose_outbound_message", args: { channel: "slack", recipient: "#billing", subject: "Card check", body: "Customer card 4111 1111 1111 1111 failed." } },
+];
 let customTool = "propose_sql_mutation";
 let customText = null;
 
@@ -591,17 +620,22 @@ function renderCustom() {
   clear(card).append(el("h2", null, "Custom tool call", el("span", { class: "dim" }, "via MCP")));
   const sel = el("select", { style: "width:100%;margin-bottom:6px" }, Object.keys(TEMPLATES).map((t) => el("option", { value: t }, t)));
   sel.value = customTool;
-  const ta = el("textarea", { rows: 7 });
+  const ta = el("textarea", { rows: 6 });
   ta.value = customText || JSON.stringify(TEMPLATES[customTool], null, 2);
   sel.addEventListener("change", () => { customTool = sel.value; ta.value = JSON.stringify(TEMPLATES[customTool], null, 2); });
-  const go = el("button", { class: "blue", style: "margin-top:6px", onclick: () => {
+  const presets = el("div", { class: "presets" }, CUSTOM_PRESETS.map((pr) =>
+    el("button", { type: "button", onclick: () => {
+      customTool = pr.tool;
+      sel.value = pr.tool;
+      ta.value = JSON.stringify(pr.args, null, 2);
+    } }, pr.label)));
+  const go = el("button", { class: "blue", style: "margin-top:8px;width:100%", onclick: () => {
     let args;
     try { args = JSON.parse(ta.value); } catch (e) { toast(`Invalid JSON: ${e.message}`, "err"); return; }
     customText = ta.value;
     propose(sel.value, args, "Custom call");
   } }, "Propose (dry run)");
-  card.append(sel, ta, go, el("div", { class: "dim", style: "margin-top:6px;font-size:11.5px" },
-    "Try an injection, a WHERE-less DELETE, a float amount, or a message containing a card number."));
+  card.append(sel, presets, ta, go);
 }
 
 function renderConfig() {
@@ -628,6 +662,18 @@ function readHashPlan() {
   window.addEventListener("hashchange", () => {
     const pid = readHashPlan();
     if (pid && pid !== S.selected) select(pid);
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    if (!S.state || !S.state.plans.length) return;
+    const active = FEED_FILTERS.find((f) => f.id === S.filter) || FEED_FILTERS[0];
+    const list = S.state.plans.filter(active.match);
+    if (!list.length) return;
+    e.preventDefault();
+    const idx = list.findIndex((p) => p.plan_id === S.selected);
+    const next = idx === -1 ? 0 : (idx + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length;
+    select(list[next].plan_id);
   });
   S.selected = readHashPlan();
   await refresh();
